@@ -34,7 +34,7 @@ export default function TrajectoryView({ state, onExpand }: { state: State; onEx
           <line x1={PAD.l} y1={H - PAD.b} x2={W - PAD.r + 60} y2={H - PAD.b} stroke="var(--line)" />
           <path className="arc-line animate" d={path} />
           <path className="arc-travel" d={path} />
-          {state.milestones.map((m) => {
+          {state.milestones.filter((m) => m.level === "major").map((m) => {
             const f = dateFrac(m.date, state.startDate, state.endDate);
             const { x, y } = nodeXY(f, W, H, PAD);
             const col = m.accent === "ice" ? "#74C0D6" : "#E8A33D";

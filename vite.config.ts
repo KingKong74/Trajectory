@@ -3,6 +3,11 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
-  server: { host: true, port: 5173 },
+  // in dev, proxy /api to a locally-running api container/process so the storage module works
+  server: {
+    host: true,
+    port: 5173,
+    proxy: { "/api": { target: "http://localhost:4000", changeOrigin: true } },
+  },
   preview: { host: true, port: 4173 },
 });

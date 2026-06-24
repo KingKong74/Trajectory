@@ -1,0 +1,65 @@
+# Trajectory — self-hosted on the mini PC.
+#   web  → nginx serving the built frontend + reverse-proxying /api
+#   api  → Node/Express, talks to Postgres
+#   db   → Postgres with a persistent named volume (NOT published to the host)
+# Copy .env.example to .env and set a strong POSTGRES_PASSWORD before `docker compose up -d`.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: trajectory
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: trajectory
+    volumes:
+      - trajectory_db:/var/lib/postgresql/data
+    # intentionally no `ports:` — the DB stays internal to the compose network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trajectory -d trajectory"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - trajectory
+
+  api:
+    build: ./api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://trajectory:${POSTGRES_PASSWORD}@db:5432/trajectory
+      PORT: 4000
+      WRITE_TOKEN: ${WRITE_TOKEN:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/api/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - trajectory
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - api
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - trajectory
+
+volumes:
+  trajectory_db:
+
+networks:
+  trajectory:

@@ -1,5 +1,8 @@
 export type Accent = "ember" | "ice";
 
+/** scale of a milestone — majors anchor the big picture, minors are granular near-term objectives */
+export type Level = "major" | "minor";
+
 export type IconKey =
   | "plane" | "ca" | "passport" | "runway" | "mrr" | "audience" | "leap" | "spark";
 
@@ -11,6 +14,7 @@ export interface Milestone {
   date: string; // ISO
   progress: number; // 0-100
   meta: string;
+  level: Level; // major (big-picture) | minor (granular objective)
 }
 
 export interface Card {
@@ -28,13 +32,23 @@ export interface Idea {
   tag: string;
 }
 
+/** a named bucket of backlog ideas (Personal, Work, Photography, …) */
+export interface BacklogFolder {
+  id: string;
+  name: string;
+  ideas: Idea[];
+}
+
 export interface State {
   startDate: string; // ISO — fixed "origin" of the arc
   endDate: string;   // ISO — the horizon / leap target
   milestones: Milestone[];
   pipeline: Record<ColKey, Card[]>;
-  backlog: Idea[];
+  backlog: BacklogFolder[];
 }
+
+export const LEVELS: Level[] = ["major", "minor"];
+export const LEVEL_LABEL: Record<Level, string> = { major: "Major", minor: "Minor" };
 
 export const COLS: ColKey[] = ["idea", "captured", "scheduled", "posted"];
 export const COL_LABEL: Record<ColKey, string> = {

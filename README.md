@@ -1,68 +1,84 @@
 # Trajectory
 
-A personal command centre for the grind → freedom run: a visual milestone arc, a content pipeline, a milestone tracker, and an idea backlog. Single-user, self-hosted, no backend — state lives in the browser via `localStorage`.
+A personal command centre for the grind → freedom run: a zoomable milestone arc, a content pipeline, an editable milestone tracker, and a foldered idea backlog. Single-user, self-hosted, with state persisted to Postgres (and a local cache so the UI keeps working if the backend blips).
 
 ## Stack
-- Vite + React 18 + TypeScript
-- `lucide-react` for icons
-- IBM Plex Mono (loaded from Google Fonts)
-- No runtime dependencies beyond React — purely static once built
+- Vite + React 18 + TypeScript frontend
+- `lucide-react` for icons, IBM Plex Mono from Google Fonts
+- Small Node/Express API persisting the whole app state as one JSON document in Postgres
+- Packaged as a 3-container Docker Compose stack (web · api · db)
 
-## Run locally
+## Run locally (frontend only)
 ```bash
 npm install
-npm run dev      # http://localhost:5173
+npm run dev      # http://localhost:5173 — talks to /api, proxied to localhost:4000
 ```
+Without the API running the app falls back to the browser cache, so it still works.
 
 ## Build
 ```bash
 npm run build    # type-checks, then emits static files to ./dist
-npm run preview  # serve the production build on :4173
 ```
 
-## Deploy on the mini PC
-
-### Option A — Docker (drops straight into Dokploy / Swarm)
+## Deploy on the mini PC (Docker Compose)
 ```bash
-docker build -t trajectory .
-docker run -d --name trajectory -p 8080:80 trajectory
+cp .env.example .env          # then set a strong POSTGRES_PASSWORD
+docker compose up -d --build
 ```
-Then point a Cloudflare Tunnel / your reverse proxy at port 8080. The image is nginx serving the static `dist` with SPA fallback.
+- **web** — nginx serving the built frontend and reverse-proxying `/api` to the api container. Publishes `${WEB_PORT:-8080}` on the host (the only exposed port).
+- **api** — Node/Express on an internal port, talks to Postgres.
+- **db** — Postgres 16 with the persistent named volume `trajectory_db`. **Not** published to the host.
 
-In Dokploy: add an **Application**, source = this repo (or the Dockerfile), no env vars needed, expose port 80. Add a domain (e.g. `trajectory.bkos.dev`) and let the tunnel handle ingress.
+Point your Cloudflare tunnel / reverse proxy at `http://localhost:<WEB_PORT>`.
 
-### Option B — any static host
-`npm run build` and serve `./dist` with any static file server. There is no server-side component.
+### Verify
+```bash
+docker compose ps
+curl -fsS http://localhost:8080/api/health      # {"ok":true,"db":"up"}
+curl -fsS -o /dev/null -w '%{http_code}\n' http://localhost:8080/   # 200
+```
+
+### Environment (.env)
+| var | meaning |
+|-----|---------|
+| `POSTGRES_PASSWORD` | DB password (required; use `openssl rand -base64 24`) |
+| `WEB_PORT` | host port for the web container (default 8080) |
+| `WRITE_TOKEN` | optional bearer token required on writes; blank by default |
 
 ## Data & persistence
-- Everything is stored under the `localStorage` key `trajectory-state-v1`, scoped to the browser/device you use it from.
-- On first load it seeds with the starting roadmap (milestones, pipeline cards, backlog). **Reset** in the top-right wipes back to that seed.
-- Because it's `localStorage`, data does **not** sync across devices. If you want that later, swap `src/storage.ts` for a small API hitting a Postgres table — the rest of the app talks only to that module, so it's a clean cut (mirrors the `fs_nodes` pattern in BK-OS).
+- The entire app state lives in one Postgres row (`app_state`, id = 1), written as JSONB.
+- The frontend talks to the DB only through `src/storage.ts` — a single storage module. It keeps a `localStorage` cache (`trajectory-state-v1`) so the UI is instant and survives a backend hiccup; the server is the source of truth on next load.
+- **Reset** (top-right) re-seeds to the starting roadmap and pushes that to the server.
 
 ## Layout
 ```
 src/
-  App.tsx                 state + tab routing + derived cockpit
-  storage.ts              localStorage load/save/clear
-  seed.ts                 starting roadmap (dates stamped relative to first run)
+  App.tsx                 state + tab routing + remote hydration + derived cockpit
+  storage.ts              single storage module: localStorage cache + /api sync
+  seed.ts                 starting roadmap (majors + near-term minors, folders)
   types.ts                shared types + constants
-  lib/trajectory.ts       date↔position math, ascent curve, month ticks
+  lib/trajectory.ts       date<->position math, ascent curve, zoom-window + adaptive ticks
   components/
-    Nav.tsx               sliding-pill tabs
-    Cockpit.tsx           derived stat strip
-    TrajectoryView.tsx    mini arc (click to expand)
-    TrajectoryMap.tsx     fullscreen draggable timeline w/ date axis
+    TrajectoryView.tsx    mini arc (majors only; click to expand)
+    TrajectoryMap.tsx     fullscreen zoomable/pannable timeline with level-of-detail
+    MilestoneEditor.tsx   shared milestone editor (map aside + Milestones modal)
+    MilestonesView.tsx    milestone list with add / edit / delete
     PipelineView.tsx      content kanban
-    MilestonesView.tsx    progress sliders
-    BacklogView.tsx       idea capture
+    BacklogView.tsx       foldered idea backlog
     icons.ts              shared icon map
+api/
+  server.js               Express API (health + state CRUD, optional write token)
+  Dockerfile
+Dockerfile                web image (build frontend -> nginx)
+nginx.conf                SPA fallback + /api reverse proxy
+docker-compose.yml        web · api · db
+.env.example              DB password / web port / write token template
 ```
 
 ## The trajectory map
 Click the arc (Trajectory tab → "Expand to edit") for the fullscreen timeline:
-- **Drag any node left/right** to reschedule it — its date updates live against the axis.
-- Date axis runs across the bottom; the dashed line marks **today**.
-- Select a node to edit title, note, date, progress, icon, accent, or remove it.
-- **Add milestone** drops a new node mid-span; **horizon** (top-left) sets the far end of the arc.
-
-The curve shape is intentional: flat through the long grind, steep at the leap.
+- **Scroll or pinch to zoom**, **drag the background to pan** along the date axis.
+- **Level of detail:** big-picture *major* milestones show at every zoom; granular near-term *minor* objectives reveal as you zoom in. The date axis adapts (quarters → months → weeks → days).
+- **Drag any node** left/right to reschedule it against the visible window.
+- **Zoom in / out / fit** controls sit bottom-right; **horizon** (top-left) sets the far end of the arc.
+- Select a node to edit title, note, date, progress, scale (major/minor), icon, accent, or remove it — the same editor is available from the Milestones tab.

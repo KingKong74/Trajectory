@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { State } from "./types";
-import { loadState, saveState, clearState } from "./storage";
+import { loadCachedState, fetchRemoteState, persistState, clearState } from "./storage";
 import { buildSeed } from "./seed";
 import Nav, { type TabKey } from "./components/Nav";
 import Cockpit, { type CockpitStats } from "./components/Cockpit";
@@ -11,11 +11,31 @@ import MilestonesView from "./components/MilestonesView";
 import BacklogView from "./components/BacklogView";
 
 export default function App() {
-  const [state, setState] = useState<State>(loadState);
+  const [state, setState] = useState<State>(loadCachedState);
   const [tab, setTab] = useState<TabKey>("trajectory");
   const [mapOpen, setMapOpen] = useState(false);
 
-  useEffect(() => { saveState(state); }, [state]);
+  const hydrated = useRef(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  // reconcile with the server once: remote wins if present, otherwise seed the server from the cache
+  useEffect(() => {
+    let cancelled = false;
+    fetchRemoteState().then((remote) => {
+      if (cancelled) return;
+      if (remote) setState(remote);
+      else persistState(stateRef.current);
+      hydrated.current = true;
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // after hydration, every change writes through the storage module (cache + server)
+  useEffect(() => {
+    if (!hydrated.current) return;
+    persistState(state);
+  }, [state]);
 
   const update = (fn: (s: State) => State) => setState(fn);
 
@@ -36,7 +56,7 @@ export default function App() {
     total: ms.length,
     posted: state.pipeline.posted.length,
     inPipe: state.pipeline.idea.length + state.pipeline.captured.length + state.pipeline.scheduled.length,
-    ideas: state.backlog.length,
+    ideas: state.backlog.reduce((a, f) => a + f.ideas.length, 0),
   };
 
   return (
